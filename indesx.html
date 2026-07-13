@@ -144,43 +144,6 @@
         };
         const EMOJIS = ['🐶', '🐱', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐸', '🐙', '🐵', '🦖'];
 
-        // --- GEMINI API INTEGRATION ---
-        const apiKey = "";
-        const model = "gemini-2.5-flash-preview-09-2025";
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-        async function fetchWithRetry(url, options, maxRetries = 5) {
-            const delays = [1000, 2000, 4000, 8000, 16000];
-            for (let i = 0; i < maxRetries; i++) {
-                try {
-                    const response = await fetch(url, options);
-                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-                    return await response.json();
-                } catch (e) {
-                    if (i === maxRetries - 1) throw e;
-                    await delay(delays[i]);
-                }
-            }
-        }
-
-        async function askGemini(promptText, systemPrompt = "You are the Dealer Bot for a card game called Flip 7. You are snarky, fun, and use emojis. Keep responses short (1-2 sentences max).") {
-            const payload = {
-                contents: [{ parts: [{ text: promptText }] }],
-                systemInstruction: { parts: [{ text: systemPrompt }] }
-            };
-            try {
-                const result = await fetchWithRetry(apiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                return result.candidates?.[0]?.content?.parts?.[0]?.text || "Hmm, my circuits are tangled. Try again! 🤖";
-            } catch (error) {
-                console.error("Gemini API Error:", error);
-                return "Whoops, lost connection to my brain! 🧠🔌";
-            }
-        }
-
         // --- GAME ENGINE & STATE ---
         const state = {
             view: 'lobby', // lobby, game, roundSummary, gameOver
@@ -613,9 +576,8 @@
                             <div class="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-3xl shadow-[0_4px_10px_rgba(0,0,0,0.15)] border-4 border-white z-10 shrink-0">
                                 🤖
                             </div>
-                            <div class="bg-white px-5 py-4 rounded-3xl rounded-tl-none shadow-md border-2 border-purple-100 flex-1 relative mt-2 group">
+                            <div class="bg-white px-5 py-4 rounded-3xl rounded-tl-none shadow-md border-2 border-purple-100 flex-1 relative mt-2">
                                 <div class="text-[10px] uppercase font-black text-purple-400 mb-1 absolute -top-2.5 left-4 bg-white px-2 rounded-full border border-purple-100">Dealer Bot</div>
-                                <button id="btn-ai-dealer" class="absolute -top-3 right-4 bg-gradient-to-r from-pink-400 to-purple-500 hover:from-pink-500 hover:to-purple-600 text-white text-[10px] px-3 py-1 rounded-full shadow-md transition-all font-black uppercase tracking-wider opacity-0 group-hover:opacity-100 focus:opacity-100 translate-y-1 group-hover:translate-y-0 disabled:opacity-50 z-20">✨ Dealer's Take</button>
                                 <div class="font-bold text-slate-700 text-sm sm:text-base fade-in">${state.hostMessage}</div>
                             </div>
                             <div class="hidden sm:flex flex-col items-end gap-1 mt-2 shrink-0">
@@ -780,13 +742,6 @@
                         <button id="btn-new-game" class="btn-game px-10 py-5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#000] transition flex items-center justify-center gap-3 mx-auto w-full">
                             <i data-lucide="refresh-cw" class="w-6 h-6"></i> Play Again!
                         </button>
-                        
-                        <div class="mt-6 w-full max-w-md mx-auto">
-                            <button id="btn-ai-recap" class="btn-game w-full py-4 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white rounded-2xl font-black text-lg shadow-[0_4px_0_#9d174d] transition flex items-center justify-center gap-2">
-                                ✨ Generate Epic AI Recap
-                            </button>
-                            <div id="ai-recap-text" class="hidden mt-4 p-5 bg-white/50 backdrop-blur-sm rounded-2xl text-slate-800 text-sm font-bold border-2 border-purple-200 shadow-inner"></div>
-                        </div>
                     </div>
                 </div>
             `;
@@ -886,38 +841,6 @@
                 state.isProcessing = true;
                 await startRound();
                 state.isProcessing = false;
-            }
-
-            // Gemini AI Handlers
-            if (e.target.closest('#btn-ai-dealer')) {
-                const btn = e.target.closest('#btn-ai-dealer');
-                btn.innerHTML = "✨ Thinking...";
-                btn.disabled = true;
-
-                const activePlayer = state.players[state.currentPlayerIndex];
-                const playerContext = state.players.map(p => `${p.name} is ${p.status} with ${p.score} points`).join(". ");
-                const prompt = `Current player turn: ${activePlayer?.name}. Game context: ${playerContext}. Give a funny, short, snarky comment about the current game situation. Make fun of whoever is losing or busted, or hype up the leader.`;
-
-                const aiResponse = await askGemini(prompt);
-                setHostMessage(aiResponse);
-                // button state will reset on next render triggered by setHostMessage
-            }
-
-            if (e.target.closest('#btn-ai-recap')) {
-                const btn = e.target.closest('#btn-ai-recap');
-                btn.innerHTML = "✨ Writing Epic Recap... 🔮";
-                btn.disabled = true;
-
-                const standings = state.players.sort((a, b) => b.score - a.score).map((p, i) => `${i + 1} place: ${p.name} with ${p.score} points`).join(", ");
-                const prompt = `The game is over! Final standings: ${standings}. Write a short, hilarious, and epic 3-4 sentence recap of the game. Roast the losers mercilessly and heavily praise the winner. Go crazy.`;
-                const systemPrompt = "You are a hilarious, chaotic gaming commentator.";
-
-                const aiResponse = await askGemini(prompt, systemPrompt);
-
-                const textContainer = document.getElementById('ai-recap-text');
-                textContainer.innerHTML = aiResponse;
-                textContainer.classList.remove('hidden');
-                btn.classList.add('hidden');
             }
 
             if (e.target.closest('#btn-new-game')) {
