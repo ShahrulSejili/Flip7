@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Flip 7 Party! (Multiplayer)</title>
+    <title>Flip 7 Party!</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -124,42 +124,13 @@
         ::-webkit-scrollbar-thumb:hover {
             background: rgba(255, 255, 255, 0.4);
         }
-
-        .loader {
-            border: 4px solid rgba(255, 255, 255, 0.2);
-            border-top: 4px solid white;
-            border-radius: 50%;
-            width: 24px;
-            height: 24px;
-            animation: spin 1s linear infinite;
-        }
-
-        @keyframes spin {
-            0% {
-                transform: rotate(0deg);
-            }
-
-            100% {
-                transform: rotate(360deg);
-            }
-        }
     </style>
 </head>
 
 <body class="text-slate-800 h-screen flex flex-col overflow-hidden selection:bg-pink-300">
-    <div id="app" class="flex-1 w-full h-full flex fade-in p-2 sm:p-4">
-        <!-- Loading Initial State -->
-        <div class="m-auto flex flex-col items-center justify-center text-white">
-            <div class="loader mb-4"></div>
-            <p class="font-bold">Connecting to game servers...</p>
-        </div>
-    </div>
+    <div id="app" class="flex-1 w-full h-full flex fade-in p-2 sm:p-4"></div>
 
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, getDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
+    <script>
         // --- UTILS ---
         const delay = ms => new Promise(res => setTimeout(res, ms));
         const shuffle = array => {
@@ -172,125 +143,24 @@
             return array;
         };
         const EMOJIS = ['🐶', '🐱', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐸', '🐙', '🐵', '🦖'];
-        const generateRoomCode = () => Math.random().toString(36).substring(2, 6).toUpperCase();
 
-        // --- GEMINI API INTEGRATION ---
-        const geminiApiKey = "";
-        const model = "gemini-2.5-flash-preview-09-2025";
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
-
-        async function fetchWithRetry(url, options, maxRetries = 5) {
-            const delays = [1000, 2000, 4000, 8000, 16000];
-            for (let i = 0; i < maxRetries; i++) {
-                try {
-                    const response = await fetch(url, options);
-                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-                    return await response.json();
-                } catch (e) {
-                    if (i === maxRetries - 1) throw e;
-                    await delay(delays[i]);
-                }
-            }
-        }
-
-        async function askGemini(promptText, systemPrompt = "You are the Dealer Bot for a card game called Flip 7. You are snarky, fun, and use emojis. Keep responses short (1-2 sentences max).") {
-            const payload = {
-                contents: [{ parts: [{ text: promptText }] }],
-                systemInstruction: { parts: [{ text: systemPrompt }] }
-            };
-            try {
-                const result = await fetchWithRetry(apiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                return result.candidates?.[0]?.content?.parts?.[0]?.text || "Hmm, my circuits are tangled. Try again! 🤖";
-            } catch (error) {
-                console.error("Gemini API Error:", error);
-                return "Whoops, lost connection to my brain! 🧠🔌";
-            }
-        }
-
-        // --- FIREBASE SETUP & STATE ---
-        let db, auth;
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'flip7-multiplayer';
-
-        let localState = {
-            view: 'home', // home, lobby, game, roundSummary, gameOver
-            roomCode: null,
-            myPlayerId: null,
-            myName: "",
+        // --- GAME ENGINE & STATE ---
+        const state = {
+            view: 'lobby', // lobby, game, roundSummary, gameOver
+            draftPlayers: ["Alice", "Bob"],
+            players: [],
+            deck: [],
+            discard: [],
+            currentPlayerIndex: 0,
+            roundActive: false,
+            roundCount: 1,
+            roundOverTriggered: false,
+            flip7Winner: null,
+            hostMessage: "Ready to flip some cards? Hit 'Start Game' to begin!",
             targetModal: null,
-            isProcessing: false, // Prevents local rapid clicks
-            unsubscribe: null,
-            aiRecap: null
+            isProcessing: false
         };
 
-        // This state is synced to Firestore
-        let sharedState = null;
-
-        async function initFirebase() {
-            try {
-                const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
-                if (!firebaseConfig) throw new Error("No Firebase config found");
-
-                const app = initializeApp(firebaseConfig);
-                auth = getAuth(app);
-                db = getFirestore(app);
-
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-
-                onAuthStateChanged(auth, (user) => {
-                    if (user) {
-                        localState.myPlayerId = user.uid;
-                        localState.view = 'home';
-                        render();
-                    }
-                });
-            } catch (e) {
-                console.error("Firebase init failed", e);
-                document.getElementById('app').innerHTML = `<div class="m-auto text-white text-center font-bold">Failed to connect to multiplayer servers.<br/>Please try again later.</div>`;
-            }
-        }
-
-        async function pushState() {
-            if (!localState.roomCode || !db || !sharedState) return;
-            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'flip7_sessions', localState.roomCode);
-            await setDoc(roomRef, sharedState);
-        }
-
-        function listenToRoom(code) {
-            if (localState.unsubscribe) localState.unsubscribe();
-            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'flip7_sessions', code);
-
-            localState.unsubscribe = onSnapshot(roomRef, (docSnap) => {
-                if (docSnap.exists()) {
-                    sharedState = docSnap.data();
-
-                    // Route the UI based on shared status
-                    if (sharedState.status === 'lobby' && localState.view !== 'lobby') localState.view = 'lobby';
-                    if (sharedState.status === 'game' && localState.view !== 'game') localState.view = 'game';
-                    if (sharedState.status === 'roundSummary' && localState.view !== 'roundSummary') localState.view = 'roundSummary';
-                    if (sharedState.status === 'gameOver' && localState.view !== 'gameOver') localState.view = 'gameOver';
-
-                    render();
-                } else {
-                    alert("Room was closed or does not exist.");
-                    localState.view = 'home';
-                    localState.roomCode = null;
-                    if (localState.unsubscribe) localState.unsubscribe();
-                    render();
-                }
-            }, (error) => {
-                console.error("Room sync error:", error);
-            });
-        }
-
-        // --- GAME ENGINE LOGIC ---
         const buildDeck = () => {
             let cards = [];
             let idCounter = 1;
@@ -299,17 +169,24 @@
                     cards.push({ id: idCounter++, type, value, text, action: actionType });
                 }
             };
+
+            // Core Data (Number Cards): 0(1), 1(1), 2(2)... 12(12)
             add('number', 0, '0', 1);
             for (let i = 1; i <= 12; i++) add('number', i, i.toString(), i);
+
+            // Modifiers
             add('modifier', 2, '+2', 2);
             add('modifier', 3, '+3', 2);
             add('modifier', 4, '+4', 2);
             add('modifier', 5, '+5', 1);
             add('modifier', 10, '+10', 1);
             add('multiplier', 2, 'x2', 2);
+
+            // Actions
             add('action', null, 'Freeze', 3, 'freeze');
             add('action', null, 'Flip 3', 3, 'flip3');
             add('action', null, '2nd Chance', 4, 'secondChance');
+
             return shuffle(cards);
         };
 
@@ -321,8 +198,9 @@
             if (multipliers > 0) sum *= Math.pow(2, multipliers);
             let modifiers = p.cards.filter(c => c.type === 'modifier').reduce((a, b) => a + b.value, 0);
             sum += modifiers;
+
             let uniqueCount = new Set(numbers.map(n => n.value)).size;
-            if (sharedState.roundOverTriggered && sharedState.flip7Winner === p.id) {
+            if (state.roundOverTriggered && state.flip7Winner === p.id) {
                 sum += 15;
             } else if (uniqueCount >= 7) {
                 sum += 15;
@@ -330,62 +208,58 @@
             return sum;
         };
 
-        const setHostMessage = async (msg) => {
-            sharedState.hostMessage = msg;
-            await pushState();
+        const setHostMessage = (msg) => {
+            state.hostMessage = msg;
+            render();
         };
 
-        // --- GAME ACTIONS (Only Triggered by Active Client or Host) ---
+        // --- GAME ACTIONS ---
         async function startGame() {
-            sharedState.deck = buildDeck();
-            sharedState.discard = [];
-            sharedState.roundCount = 1;
-            sharedState.players.forEach(p => p.score = 0);
-            sharedState.status = 'game';
+            state.deck = buildDeck();
+            state.discard = [];
+            state.roundCount = 1;
+            state.players.forEach(p => p.score = 0);
             await startRound();
         }
 
         async function startRound() {
-            sharedState.players.forEach(p => {
-                sharedState.discard.push(...p.cards);
+            state.players.forEach(p => {
+                state.discard.push(...p.cards);
                 p.cards = [];
                 p.status = 'active';
                 p.secondChance = false;
                 p.roundScore = 0;
             });
-            sharedState.roundActive = true;
-            sharedState.roundOverTriggered = false;
-            sharedState.flip7Winner = null;
-            sharedState.currentPlayerIndex = 0;
+            state.roundActive = true;
+            state.roundOverTriggered = false;
+            state.flip7Winner = null;
+            state.currentPlayerIndex = 0;
 
-            sharedState.hostMessage = `Round ${sharedState.roundCount} is starting! Dealing the first cards... 🃏`;
-            sharedState.status = 'game';
-            await pushState();
+            setHostMessage(`Round ${state.roundCount} is starting! Dealing the first cards... 🃏`);
             await delay(1500);
 
-            // Host deals initial card to all players
-            for (let i = 0; i < sharedState.players.length; i++) {
-                if (sharedState.roundOverTriggered) break;
-                await dealCard(sharedState.players[i]);
+            // Deal initial card to all players
+            for (let i = 0; i < state.players.length; i++) {
+                if (state.roundOverTriggered) break;
+                await dealCard(state.players[i]);
             }
 
             await processTurnStart();
         }
 
         async function dealCard(player) {
-            if (sharedState.roundOverTriggered || player.status !== 'active') return;
+            if (state.roundOverTriggered || player.status !== 'active') return;
 
-            if (sharedState.deck.length === 0) {
-                sharedState.hostMessage = "Whoops, deck is empty! Reshuffling the discard pile... ♻️";
-                await pushState();
+            if (state.deck.length === 0) {
+                setHostMessage("Whoops, deck is empty! Reshuffling the discard pile... ♻️");
                 await delay(1500);
-                sharedState.deck = shuffle([...sharedState.discard]);
-                sharedState.discard = [];
+                state.deck = shuffle([...state.discard]);
+                state.discard = [];
             }
 
-            const card = sharedState.deck.pop();
+            const card = state.deck.pop();
             player.cards.push(card);
-            await pushState();
+            render();
             await delay(700);
 
             if (card.type === 'action') {
@@ -393,8 +267,8 @@
             } else if (card.type === 'number') {
                 const result = await checkBustOrWin(player);
                 if (result === 'flip7') {
-                    sharedState.roundOverTriggered = true;
-                    sharedState.flip7Winner = player.id;
+                    state.roundOverTriggered = true;
+                    state.flip7Winner = player.id;
                 }
             }
         }
@@ -420,29 +294,29 @@
 
             if (busted) {
                 if (player.secondChance) {
-                    sharedState.hostMessage = `Phew! 2nd Chance saved ${player.name} from busting on a ${bustValue}! 🛡️`;
+                    setHostMessage(`Phew! 2nd Chance saved ${player.name} from busting on a ${bustValue}! 🛡️`);
                     player.secondChance = false;
 
                     const dupCard = player.cards.find(c => c.id === duplicateCardId);
                     const scCard = player.cards.find(c => c.type === 'action' && c.action === 'secondChance');
 
                     player.cards = player.cards.filter(c => c.id !== duplicateCardId && (scCard ? c.id !== scCard.id : true));
-                    if (dupCard) sharedState.discard.push(dupCard);
-                    if (scCard) sharedState.discard.push(scCard);
+                    if (dupCard) state.discard.push(dupCard);
+                    if (scCard) state.discard.push(scCard);
 
-                    await pushState();
+                    render();
                     await delay(2500);
                     return 'safe';
                 } else {
-                    sharedState.hostMessage = `Oh no! ${player.name} BUSTED with a pair of ${bustValue}s! 💥`;
+                    setHostMessage(`Oh no! ${player.name} BUSTED with a pair of ${bustValue}s! 💥`);
                     player.status = 'busted';
-                    await pushState();
+                    render();
                     await delay(2500);
                     return 'busted';
                 }
             } else if (new Set(numbers.map(n => n.value)).size >= 7) {
-                sharedState.hostMessage = `JACKPOT! 🎉 ${player.name} got a Flip 7! (+15 pts)`;
-                await pushState();
+                setHostMessage(`JACKPOT! 🎉 ${player.name} got a Flip 7! (+15 pts)`);
+                render();
                 await delay(3000);
                 return 'flip7';
             }
@@ -451,12 +325,12 @@
 
         async function getTargetFromUser(title, subtitle, validTargets) {
             return new Promise(resolve => {
-                localState.targetModal = {
+                state.targetModal = {
                     title, subtitle, targets: validTargets,
                     onSelect: (targetId) => {
-                        localState.targetModal = null;
+                        state.targetModal = null;
                         render();
-                        resolve(sharedState.players.find(p => p.id === targetId));
+                        resolve(state.players.find(p => p.id === targetId));
                     }
                 };
                 render();
@@ -464,24 +338,22 @@
         }
 
         async function handleActionCard(player, card) {
-            let activePlayers = sharedState.players.filter(p => p.status === 'active');
+            let activePlayers = state.players.filter(p => p.status === 'active');
             let target = null;
 
             if (card.action === 'secondChance') {
                 if (!player.secondChance) {
                     player.secondChance = true;
-                    sharedState.hostMessage = `${player.name} equipped a 2nd Chance shield! 🛡️`;
-                    await pushState();
+                    setHostMessage(`${player.name} equipped a 2nd Chance shield! 🛡️`);
                     await delay(1500);
                     return;
                 } else {
                     activePlayers = activePlayers.filter(p => p.id !== player.id && !p.secondChance);
                     if (activePlayers.length === 0) {
-                        sharedState.hostMessage = `No one needs a 2nd Chance right now. Card discarded! 🗑️`;
+                        setHostMessage(`No one needs a 2nd Chance right now. Card discarded! 🗑️`);
                         const scCard = player.cards.find(c => c.id === card.id);
                         player.cards = player.cards.filter(c => c.id !== card.id);
-                        if (scCard) sharedState.discard.push(scCard);
-                        await pushState();
+                        if (scCard) state.discard.push(scCard);
                         await delay(1500);
                         return;
                     }
@@ -490,70 +362,66 @@
 
             if (activePlayers.length === 1) {
                 target = activePlayers[0];
-                sharedState.hostMessage = `Only one target available! Auto-targeting ${target.name} with ${card.text}. 🎯`;
-                await pushState();
+                setHostMessage(`Only one target available! Auto-targeting ${target.name} with ${card.text}. 🎯`);
                 await delay(1500);
             } else {
                 target = await getTargetFromUser(`Play ${card.text}`, `${player.name}, who do you want to target?`, activePlayers);
             }
 
-            // Transfer card
+            // Transfer card to target visually if it was passed
             if (target.id !== player.id) {
                 player.cards = player.cards.filter(c => c.id !== card.id);
                 target.cards.push(card);
-                await pushState();
+                render();
             }
 
             if (card.action === 'freeze') {
-                sharedState.hostMessage = `Brrrr! ❄️ ${player.name} froze ${target.name}! They must stay.`;
+                setHostMessage(`Brrrr! ❄️ ${player.name} froze ${target.name}! They must stay.`);
                 target.status = 'banked';
-                await pushState();
                 await delay(2000);
             } else if (card.action === 'flip3') {
-                sharedState.hostMessage = `Whoa! 🌪️ ${player.name} forces ${target.name} to draw 3 cards!`;
-                await pushState();
+                setHostMessage(`Whoa! 🌪️ ${player.name} forces ${target.name} to draw 3 cards!`);
                 await delay(1500);
                 for (let i = 0; i < 3; i++) {
-                    if (target.status !== 'active' || sharedState.roundOverTriggered) break;
+                    if (target.status !== 'active' || state.roundOverTriggered) break;
                     await dealCard(target);
                 }
             } else if (card.action === 'secondChance') {
-                sharedState.hostMessage = `How nice! 🥰 ${player.name} gave ${target.name} a 2nd Chance shield.`;
+                setHostMessage(`How nice! 🥰 ${player.name} gave ${target.name} a 2nd Chance shield.`);
                 target.secondChance = true;
-                await pushState();
                 await delay(1500);
             }
+            render();
         }
 
         async function processTurnStart() {
-            if (sharedState.roundOverTriggered) { await endRound(); return; }
+            if (state.roundOverTriggered) { await endRound(); return; }
 
-            let activeCount = sharedState.players.filter(p => p.status === 'active').length;
+            let activeCount = state.players.filter(p => p.status === 'active').length;
             if (activeCount === 0) { await endRound(); return; }
 
-            let p = sharedState.players[sharedState.currentPlayerIndex];
+            let p = state.players[state.currentPlayerIndex];
             if (p.status !== 'active') {
                 advancePlayer();
                 await processTurnStart();
                 return;
             }
 
-            sharedState.hostMessage = `It's your turn, ${p.name}! Will you hit or stay? 🤔`;
-            await pushState();
+            setHostMessage(`It's your turn, ${p.name}! Will you hit or stay? 🤔`);
+            render();
         }
 
         function advancePlayer() {
-            sharedState.currentPlayerIndex = (sharedState.currentPlayerIndex + 1) % sharedState.players.length;
+            state.currentPlayerIndex = (state.currentPlayerIndex + 1) % state.players.length;
         }
 
         async function handleHit() {
-            let p = sharedState.players[sharedState.currentPlayerIndex];
-            sharedState.hostMessage = `${p.name} decides to hit! Drawing a card... 🃏`;
-            await pushState();
+            let p = state.players[state.currentPlayerIndex];
+            setHostMessage(`${p.name} decides to hit! Drawing a card... 🃏`);
             await delay(500);
             await dealCard(p);
 
-            if (!sharedState.roundOverTriggered) {
+            if (!state.roundOverTriggered) {
                 advancePlayer();
                 await processTurnStart();
             } else {
@@ -562,39 +430,38 @@
         }
 
         async function handleStay() {
-            let p = sharedState.players[sharedState.currentPlayerIndex];
-            sharedState.hostMessage = `${p.name} is playing it safe and staying! 🏦`;
+            let p = state.players[state.currentPlayerIndex];
+            setHostMessage(`${p.name} is playing it safe and staying! 🏦`);
             p.status = 'banked';
-            await pushState();
+            render();
             await delay(1500);
             advancePlayer();
             await processTurnStart();
         }
 
         async function endRound() {
-            sharedState.roundActive = false;
-            sharedState.hostMessage = "Round over! Let's tally up those points... 📊";
-            await pushState();
+            state.roundActive = false;
+            setHostMessage("Round over! Let's tally up those points... 📊");
+            render();
             await delay(2000);
 
-            sharedState.players.forEach(p => {
+            state.players.forEach(p => {
                 p.roundScore = calculateCurrentPoints(p);
                 p.score += p.roundScore;
             });
 
-            let leaders = sharedState.players.filter(p => p.score >= 200).sort((a, b) => b.score - a.score);
+            let leaders = state.players.filter(p => p.score >= 200).sort((a, b) => b.score - a.score);
             if (leaders.length > 0) {
                 if (leaders.length === 1 || leaders[0].score > leaders[1].score) {
-                    sharedState.status = 'gameOver';
+                    state.view = 'gameOver';
                 } else {
-                    sharedState.hostMessage = "It's a TIE at the top! We need a tie-breaker round! ⚔️";
-                    sharedState.status = 'roundSummary';
+                    setHostMessage("It's a TIE at the top! We need a tie-breaker round! ⚔️");
+                    state.view = 'roundSummary';
                 }
             } else {
-                sharedState.status = 'roundSummary';
+                state.view = 'roundSummary';
             }
-            localState.aiRecap = null; // reset recap for new game
-            await pushState();
+            render();
         }
 
         // --- RENDER LOGIC ---
@@ -602,13 +469,18 @@
             let bg = 'bg-white', text = 'text-slate-800', border = 'border-slate-200';
             let icon = '';
 
-            if (card.type === 'modifier') { bg = 'bg-green-100'; text = 'text-green-700'; border = 'border-green-400'; icon = '✨'; }
-            else if (card.type === 'multiplier') { bg = 'bg-yellow-100'; text = 'text-yellow-700'; border = 'border-yellow-400'; icon = '✖️'; }
-            else if (card.type === 'action') {
+            if (card.type === 'modifier') {
+                bg = 'bg-green-100'; text = 'text-green-700'; border = 'border-green-400';
+                icon = '✨';
+            } else if (card.type === 'multiplier') {
+                bg = 'bg-yellow-100'; text = 'text-yellow-700'; border = 'border-yellow-400';
+                icon = '✖️';
+            } else if (card.type === 'action') {
                 if (card.action === 'freeze') { bg = 'bg-blue-100'; text = 'text-blue-700'; border = 'border-blue-400'; icon = '❄️'; }
                 if (card.action === 'flip3') { bg = 'bg-orange-100'; text = 'text-orange-700'; border = 'border-orange-400'; icon = '🌪️'; }
                 if (card.action === 'secondChance') { bg = 'bg-pink-100'; text = 'text-pink-700'; border = 'border-pink-400'; icon = '🛡️'; }
             }
+
             return `
                 <div class="card-visual card-enter flex flex-col items-center justify-center w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 ${border} ${bg} m-1 relative overflow-hidden transition-transform hover:-translate-y-2 hover:z-10 bg-gradient-to-br from-white/60 to-transparent">
                     <span class="text-2xl sm:text-3xl font-black ${text} drop-shadow-sm">${card.text || card.value}</span>
@@ -617,103 +489,76 @@
             `;
         }
 
-        function renderHome() {
-            return `
-                <div class="m-auto w-full max-w-md bg-white/95 backdrop-blur-md rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.3)] overflow-hidden flex flex-col max-h-[95vh] border-4 border-purple-300 pop-in">
-                    <div class="bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-500 p-8 text-center shrink-0 relative overflow-hidden">
-                        <h1 class="text-5xl font-black text-white mb-2 tracking-tight drop-shadow-md transform -rotate-2">Flip 7!</h1>
-                        <p class="text-white/90 text-lg font-bold">Party Multiplayer 🎉</p>
-                    </div>
-                    <div class="p-8 overflow-y-auto flex-1 bg-slate-50 flex flex-col gap-5">
-                        <div>
-                            <label class="text-xs font-black text-slate-500 uppercase tracking-wider mb-2 block">Your Name</label>
-                            <input type="text" id="input-name" class="w-full px-4 py-3 bg-white border-2 border-slate-200 rounded-2xl focus:outline-none focus:ring-4 focus:ring-purple-200 focus:border-purple-400 transition text-lg font-bold text-slate-700 shadow-sm" placeholder="Enter name..." value="${localState.myName}">
-                        </div>
-                        
-                        <button id="btn-create-room" class="btn-game w-full py-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#3730a3] transition flex items-center justify-center gap-2 mt-4">
-                            <i data-lucide="plus-circle" class="w-6 h-6"></i> Host New Game
-                        </button>
-                        
-                        <div class="relative flex py-2 items-center">
-                            <div class="flex-grow border-t-2 border-slate-200"></div>
-                            <span class="flex-shrink-0 mx-4 text-slate-400 font-bold text-sm uppercase tracking-widest">OR</span>
-                            <div class="flex-grow border-t-2 border-slate-200"></div>
-                        </div>
-
-                        <div>
-                            <input type="text" id="input-room" class="w-full px-4 py-3 bg-white border-2 border-slate-200 rounded-2xl focus:outline-none focus:ring-4 focus:ring-pink-200 focus:border-pink-400 transition text-center text-2xl font-black tracking-widest text-slate-700 shadow-sm uppercase mb-3" placeholder="ROOM CODE">
-                            <button id="btn-join-room" class="btn-game w-full py-4 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-lg shadow-[0_6px_0_#000] transition flex items-center justify-center gap-2">
-                                Join Game
-                            </button>
-                        </div>
-                        <p id="home-error" class="text-red-500 text-sm font-bold hidden text-center bg-red-100 border border-red-200 py-2 rounded-xl"></p>
-                    </div>
-                </div>
-            `;
-        }
-
         function renderLobby() {
-            const isHost = sharedState.hostId === localState.myPlayerId;
             return `
                 <div class="m-auto w-full max-w-lg bg-white/95 backdrop-blur-md rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.3)] overflow-hidden flex flex-col max-h-[95vh] border-4 border-purple-300 pop-in">
                     <div class="bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-500 p-8 text-center shrink-0 relative overflow-hidden">
-                        <div class="text-sm font-black text-pink-200 uppercase tracking-widest mb-1">Room Code</div>
-                        <h1 class="text-6xl font-black text-white mb-2 tracking-widest drop-shadow-md font-mono">${localState.roomCode}</h1>
-                        <p class="text-white/90 text-sm font-bold bg-black/20 inline-block px-4 py-1 rounded-full">Share this code with friends to join!</p>
+                        <div class="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMiIgY3k9IjIiIHI9IjIiIGZpbGw9InJnYmEoMjU1LDI1NSwyNTUsMC4xKSIvPjwvc3ZnPg==')] opacity-30"></div>
+                        <h1 class="text-5xl font-black text-white mb-2 tracking-tight drop-shadow-md transform -rotate-2">Flip 7!</h1>
+                        <p class="text-white/90 text-lg font-bold">The Ultimate Party Card Game 🎉</p>
                     </div>
                     <div class="p-6 overflow-y-auto flex-1 bg-slate-50">
                         <div class="mb-4 flex justify-between items-end">
-                            <label class="text-sm font-black text-slate-500 uppercase tracking-wider">Players In Lobby</label>
-                            <span class="text-sm font-bold text-purple-600 bg-purple-100 px-3 py-1 rounded-full">${sharedState.players.length} / 8</span>
+                            <label class="text-sm font-black text-slate-500 uppercase tracking-wider">Players</label>
+                            <span class="text-sm font-bold text-purple-600 bg-purple-100 px-3 py-1 rounded-full">${state.draftPlayers.length} / 8</span>
                         </div>
-                        <div class="mb-6 flex flex-col gap-3">
-                            ${sharedState.players.map((p, i) => `
-                                <div class="flex items-center gap-4 bg-white p-3 rounded-2xl border-2 ${p.id === localState.myPlayerId ? 'border-purple-400 shadow-md' : 'border-slate-100'}">
-                                    <div class="text-3xl bg-slate-50 w-12 h-12 flex items-center justify-center rounded-xl border border-slate-100">${p.avatar}</div>
-                                    <div class="flex-1 font-black text-lg text-slate-700">${p.name} ${p.id === localState.myPlayerId ? '<span class="text-xs text-purple-500 uppercase ml-2">(You)</span>' : ''}</div>
-                                    ${p.id === sharedState.hostId ? '<div class="text-xs font-bold text-yellow-600 bg-yellow-100 px-2 py-1 rounded uppercase">Host</div>' : ''}
+                        <div class="mb-6 flex flex-col gap-3" id="player-inputs">
+                            ${state.draftPlayers.map((name, i) => `
+                                <div class="flex gap-2 group">
+                                    <div class="relative flex-1">
+                                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                            <span class="text-xl">${EMOJIS[i % EMOJIS.length]}</span>
+                                        </div>
+                                        <input type="text" class="player-name-input w-full pl-10 pr-3 py-3.5 bg-white border-2 border-slate-200 rounded-2xl focus:outline-none focus:ring-4 focus:ring-purple-200 focus:border-purple-400 transition text-base font-bold text-slate-700 shadow-sm" placeholder="Player Name" value="${name}" data-index="${i}">
+                                    </div>
+                                    <button class="btn-remove-player px-4 py-2 text-slate-300 hover:text-red-500 hover:bg-red-50 border-2 border-transparent hover:border-red-200 rounded-2xl transition" data-index="${i}">
+                                        <i data-lucide="x" class="w-6 h-6"></i>
+                                    </button>
                                 </div>
                             `).join('')}
                         </div>
+                        <button id="btn-add-player" class="w-full py-3.5 mb-6 border-2 border-dashed border-purple-300 rounded-2xl text-purple-500 font-bold hover:border-purple-500 hover:text-purple-700 hover:bg-purple-50 transition flex items-center justify-center gap-2">
+                            <i data-lucide="plus" class="w-5 h-5"></i> Add Player
+                        </button>
+                        <p id="lobby-error" class="text-red-500 text-sm font-bold hidden mb-4 text-center bg-red-100 border border-red-200 py-3 rounded-xl">You need at least 2 players to start a party!</p>
                         
-                        ${isHost ? `
-                            <button id="btn-start-game" class="btn-game w-full py-4 bg-gradient-to-r from-green-400 to-emerald-500 hover:from-green-500 hover:to-emerald-600 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#059669] transition flex items-center justify-center gap-2 ${sharedState.players.length < 2 ? 'opacity-50 cursor-not-allowed' : ''}">
-                                Start Game! 🚀
-                            </button>
-                            ${sharedState.players.length < 2 ? '<p class="text-center text-xs text-slate-400 mt-2 font-bold">Waiting for at least 1 more player...</p>' : ''}
-                        ` : `
-                            <div class="w-full py-4 bg-slate-200 text-slate-500 rounded-2xl font-black text-lg text-center flex items-center justify-center gap-2">
-                                <div class="loader !border-t-slate-500 !w-5 !h-5 border-2"></div> Waiting for Host to start...
-                            </div>
-                        `}
+                        <button id="btn-start-game" class="btn-game w-full py-4 bg-gradient-to-r from-green-400 to-emerald-500 hover:from-green-500 hover:to-emerald-600 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#059669] transition flex items-center justify-center gap-2">
+                            Let's Play! 🚀
+                        </button>
                     </div>
                 </div>
             `;
         }
 
         function renderGame() {
-            const activePlayer = sharedState.players[sharedState.currentPlayerIndex];
-            const isMyTurn = sharedState.roundActive && activePlayer?.id === localState.myPlayerId && !localState.targetModal;
-            const isHost = sharedState.hostId === localState.myPlayerId;
+            const activePlayer = state.players[state.currentPlayerIndex];
+            const isTurn = state.roundActive && !state.targetModal;
 
             return `
                 <div class="flex-1 flex flex-col md:flex-row gap-4 h-full w-full max-w-7xl mx-auto">
+                    
                     <!-- Sidebar: Leaderboard -->
                     <div class="w-full md:w-72 bg-white/10 backdrop-blur-md border border-white/20 rounded-3xl flex flex-col z-10 shrink-0 shadow-xl overflow-hidden hidden md:flex">
                         <div class="bg-purple-900/50 p-5 border-b border-white/10 flex items-center gap-3">
-                            <div class="bg-gradient-to-br from-pink-400 to-purple-500 p-2 rounded-xl shadow-lg"><i data-lucide="trophy" class="w-6 h-6 text-white"></i></div>
+                            <div class="bg-gradient-to-br from-pink-400 to-purple-500 p-2 rounded-xl shadow-lg">
+                                <i data-lucide="trophy" class="w-6 h-6 text-white"></i>
+                            </div>
                             <div>
                                 <h2 class="font-black text-white text-lg leading-tight">Scoreboard</h2>
-                                <p class="text-xs text-purple-200 font-bold uppercase tracking-wider">Round ${sharedState.roundCount} • Room: ${localState.roomCode}</p>
+                                <p class="text-xs text-purple-200 font-bold uppercase tracking-wider">Round ${state.roundCount} • Target: 200</p>
                             </div>
                         </div>
                         <div class="flex-1 overflow-y-auto p-4 space-y-3">
-                            ${[...sharedState.players].sort((a, b) => b.score - a.score).map((p, i) => `
-                                <div class="p-3 rounded-2xl border-2 ${p.id === activePlayer?.id && sharedState.roundActive ? 'border-yellow-400 bg-white/95 shadow-[0_0_15px_rgba(251,191,36,0.3)] transform scale-105' : 'border-white/20 bg-white/80'} flex items-center justify-between transition-all">
+                            ${state.players.sort((a, b) => b.score - a.score).map((p, i) => `
+                                <div class="p-3 rounded-2xl border-2 ${p.id === activePlayer?.id && state.roundActive ? 'border-yellow-400 bg-white/95 shadow-[0_0_15px_rgba(251,191,36,0.3)] transform scale-105' : 'border-white/20 bg-white/80'} flex items-center justify-between transition-all">
                                     <div class="flex items-center gap-2.5">
                                         <div class="text-2xl">${p.avatar}</div>
                                         <div>
-                                            <div class="font-black text-slate-800 text-sm flex items-center gap-1">${p.name} ${p.status === 'banked' ? '✅' : ''} ${p.status === 'busted' ? '💥' : ''}</div>
+                                            <div class="font-black text-slate-800 text-sm flex items-center gap-1">
+                                                ${p.name}
+                                                ${p.status === 'banked' ? '✅' : ''}
+                                                ${p.status === 'busted' ? '💥' : ''}
+                                            </div>
                                             <div class="text-xs font-bold text-slate-500 mt-0.5">Pts: <span class="text-purple-600">${p.score}</span> <span class="text-green-500 ml-1">(+${calculateCurrentPoints(p)})</span></div>
                                         </div>
                                     </div>
@@ -728,28 +573,32 @@
                         
                         <!-- Host Area (Dealer AI) -->
                         <div class="p-4 sm:p-6 bg-gradient-to-b from-purple-50 to-transparent flex items-start gap-3 shrink-0">
-                            <div class="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-3xl shadow-[0_4px_10px_rgba(0,0,0,0.15)] border-4 border-white z-10 shrink-0">🤖</div>
-                            <div class="bg-white px-5 py-4 rounded-3xl rounded-tl-none shadow-md border-2 border-purple-100 flex-1 relative mt-2 group">
+                            <div class="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-3xl shadow-[0_4px_10px_rgba(0,0,0,0.15)] border-4 border-white z-10 shrink-0">
+                                🤖
+                            </div>
+                            <div class="bg-white px-5 py-4 rounded-3xl rounded-tl-none shadow-md border-2 border-purple-100 flex-1 relative mt-2">
                                 <div class="text-[10px] uppercase font-black text-purple-400 mb-1 absolute -top-2.5 left-4 bg-white px-2 rounded-full border border-purple-100">Dealer Bot</div>
-                                <button id="btn-ai-dealer" class="absolute -top-3 right-4 bg-gradient-to-r from-pink-400 to-purple-500 hover:from-pink-500 hover:to-purple-600 text-white text-[10px] px-3 py-1 rounded-full shadow-md transition-all font-black uppercase tracking-wider opacity-0 group-hover:opacity-100 focus:opacity-100 translate-y-1 group-hover:translate-y-0 disabled:opacity-50 z-20">✨ Dealer's Take</button>
-                                <div class="font-bold text-slate-700 text-sm sm:text-base fade-in">${sharedState.hostMessage}</div>
+                                <div class="font-bold text-slate-700 text-sm sm:text-base fade-in">${state.hostMessage}</div>
                             </div>
                             <div class="hidden sm:flex flex-col items-end gap-1 mt-2 shrink-0">
                                 <div class="text-[10px] font-black uppercase text-slate-400 bg-slate-100 px-3 py-1 rounded-full">Cards Left</div>
-                                <div class="font-black text-2xl text-purple-600">${sharedState.deck.length}</div>
+                                <div class="font-black text-2xl text-purple-600">${state.deck.length}</div>
                             </div>
                         </div>
 
-                        <!-- Player Mats -->
+                        <!-- Player Mats (Boards Grid) -->
                         <div class="flex-1 p-4 sm:p-6 overflow-y-auto">
                             <div class="grid grid-cols-1 xl:grid-cols-2 gap-5 sm:gap-6 pb-24">
-                                ${sharedState.players.map((p, index) => `
-                                    <div class="bg-slate-50 rounded-3xl border-4 ${index === sharedState.currentPlayerIndex && sharedState.roundActive ? 'active-player-glow' : 'border-slate-200'} p-5 relative overflow-hidden flex flex-col transition-all duration-300 ${p.status === 'busted' ? 'busted-board' : p.status === 'banked' ? 'banked-board' : ''}">
+                                ${state.players.map((p, index) => `
+                                    <div class="bg-slate-50 rounded-3xl border-4 ${index === state.currentPlayerIndex && state.roundActive ? 'active-player-glow' : 'border-slate-200'} p-5 relative overflow-hidden flex flex-col transition-all duration-300 ${p.status === 'busted' ? 'busted-board' : p.status === 'banked' ? 'banked-board' : ''}">
+                                        
                                         <div class="flex justify-between items-start mb-4">
                                             <div class="flex items-center gap-3">
-                                                <div class="w-12 h-12 rounded-2xl bg-white flex items-center justify-center text-2xl shadow-sm border-2 border-slate-100">${p.avatar}</div>
+                                                <div class="w-12 h-12 rounded-2xl bg-white flex items-center justify-center text-2xl shadow-sm border-2 border-slate-100">
+                                                    ${p.avatar}
+                                                </div>
                                                 <div>
-                                                    <h3 class="font-black text-slate-800 text-lg leading-tight">${p.name} ${p.id === localState.myPlayerId ? '<span class="text-xs text-purple-500 ml-1">(You)</span>' : ''}</h3>
+                                                    <h3 class="font-black text-slate-800 text-lg leading-tight">${p.name}</h3>
                                                     <div class="text-xs font-bold text-slate-500 mt-1 flex gap-2">
                                                         <span class="bg-white px-2 py-0.5 rounded shadow-sm border border-slate-100">⭐️ ${calculateCurrentPoints(p)}</span>
                                                         <span class="bg-white px-2 py-0.5 rounded shadow-sm border border-slate-100">🃏 ${new Set(p.cards.filter(c => c.type === 'number').map(c => c.value)).size}/7 Uniq</span>
@@ -763,17 +612,19 @@
                                                 ${p.secondChance ? `<span class="bg-pink-100 text-pink-700 text-[10px] px-2.5 py-1 rounded-lg flex items-center gap-1 font-black uppercase"><i data-lucide="shield" class="w-3 h-3"></i> Protected</span>` : ''}
                                             </div>
                                         </div>
+                                        
                                         <div class="flex flex-wrap gap-2 min-h-[140px] content-start bg-black/5 rounded-2xl p-4 border border-black/5 shadow-inner">
                                             ${p.cards.map(renderCard).join('')}
                                             ${p.cards.length === 0 ? `<div class="w-full h-full flex flex-col items-center justify-center text-slate-400 mt-6"><div class="text-4xl mb-2 opacity-30">🫳</div><span class="text-sm font-bold opacity-50">No cards yet</span></div>` : ''}
                                         </div>
+                                        
                                     </div>
                                 `).join('')}
                             </div>
                         </div>
 
-                        <!-- Bottom Action Bar (Only visible if it's YOUR turn) -->
-                        <div class="absolute bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t-2 border-purple-100 p-4 sm:p-5 flex justify-between items-center shadow-[0_-10px_20px_rgba(0,0,0,0.05)] transition-transform duration-300 ${!isMyTurn ? 'translate-y-full' : ''}">
+                        <!-- Bottom Action Bar -->
+                        <div class="absolute bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t-2 border-purple-100 p-4 sm:p-5 flex justify-between items-center shadow-[0_-10px_20px_rgba(0,0,0,0.05)] transition-transform duration-300 ${!isTurn ? 'translate-y-full' : ''}">
                             <div class="hidden sm:flex items-center gap-3">
                                 <div class="text-4xl animate-bounce">${activePlayer?.avatar}</div>
                                 <div>
@@ -782,33 +633,26 @@
                                 </div>
                             </div>
                             <div class="flex gap-3 w-full sm:w-auto">
-                                <button id="btn-hit" class="btn-game flex-1 sm:flex-none px-8 py-4 bg-gradient-to-r from-orange-400 to-red-500 hover:from-orange-500 hover:to-red-600 text-white rounded-2xl font-black text-lg transition flex items-center justify-center gap-2 shadow-[0_6px_0_#c2410c] ${localState.isProcessing ? 'opacity-50 cursor-not-allowed' : ''}">
+                                <button id="btn-hit" class="btn-game flex-1 sm:flex-none px-8 py-4 bg-gradient-to-r from-orange-400 to-red-500 hover:from-orange-500 hover:to-red-600 text-white rounded-2xl font-black text-lg transition flex items-center justify-center gap-2 shadow-[0_6px_0_#c2410c] ${state.isProcessing ? 'opacity-50 cursor-not-allowed' : ''}">
                                     <i data-lucide="plus-square" class="w-6 h-6"></i> HIT!
                                 </button>
-                                <button id="btn-stay" class="btn-game flex-1 sm:flex-none px-8 py-4 bg-white border-4 border-slate-200 hover:border-emerald-400 hover:text-emerald-600 text-slate-600 rounded-2xl font-black text-lg transition flex items-center justify-center gap-2 shadow-[0_6px_0_#e2e8f0] ${localState.isProcessing ? 'opacity-50 cursor-not-allowed' : ''}">
+                                <button id="btn-stay" class="btn-game flex-1 sm:flex-none px-8 py-4 bg-white border-4 border-slate-200 hover:border-emerald-400 hover:text-emerald-600 text-slate-600 rounded-2xl font-black text-lg transition flex items-center justify-center gap-2 shadow-[0_6px_0_#e2e8f0] ${state.isProcessing ? 'opacity-50 cursor-not-allowed' : ''}">
                                     <i data-lucide="shield-check" class="w-6 h-6"></i> STAY
                                 </button>
                             </div>
                         </div>
 
-                        <!-- Waiting Banner (If it's NOT your turn) -->
-                        ${sharedState.roundActive && !isMyTurn && !sharedState.roundOverTriggered ? `
-                            <div class="absolute bottom-4 left-1/2 transform -translate-x-1/2 bg-slate-900/80 backdrop-blur text-white px-6 py-3 rounded-full font-bold shadow-lg flex items-center gap-3 fade-in pointer-events-none">
-                                <div class="loader !border-t-white !w-4 !h-4 border-2"></div> Waiting for ${activePlayer?.name}...
-                            </div>
-                        ` : ''}
-
-                        <!-- Target Selection Modal Overlay (Local only) -->
-                        ${localState.targetModal ? `
+                        <!-- Target Selection Modal Overlay -->
+                        ${state.targetModal ? `
                             <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 fade-in">
                                 <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[80vh] border-4 border-pink-400 pop-in">
                                     <div class="bg-gradient-to-r from-pink-500 to-purple-500 p-6 text-center text-white shrink-0 relative">
                                         <div class="text-5xl mb-2">🎯</div>
-                                        <h2 class="text-2xl font-black">${localState.targetModal.title}</h2>
-                                        <p class="text-pink-100 font-bold mt-1 text-sm">${localState.targetModal.subtitle}</p>
+                                        <h2 class="text-2xl font-black">${state.targetModal.title}</h2>
+                                        <p class="text-pink-100 font-bold mt-1 text-sm">${state.targetModal.subtitle}</p>
                                     </div>
                                     <div class="p-5 flex flex-col gap-3 overflow-y-auto bg-slate-50">
-                                        ${localState.targetModal.targets.map(t => `
+                                        ${state.targetModal.targets.map(t => `
                                             <button class="target-btn w-full p-4 text-left bg-white border-2 border-slate-200 rounded-2xl hover:border-pink-400 hover:bg-pink-50 hover:shadow-md transition-all flex justify-between items-center group active:scale-95" data-id="${t.id}">
                                                 <div class="flex items-center gap-4">
                                                     <div class="text-3xl transform group-hover:scale-110 transition">${t.avatar}</div>
@@ -827,12 +671,11 @@
         }
 
         function renderRoundSummary() {
-            const isHost = sharedState.hostId === localState.myPlayerId;
             return `
                 <div class="m-auto w-full max-w-2xl bg-white rounded-3xl shadow-2xl border-4 border-indigo-400 overflow-hidden flex flex-col max-h-[90vh] pop-in">
                     <div class="bg-gradient-to-r from-indigo-500 to-purple-600 p-8 text-center relative shrink-0">
                         <div class="text-6xl mb-4 animate-bounce">📊</div>
-                        <h2 class="text-4xl font-black text-white mb-2 tracking-tight">Round ${sharedState.roundCount} Over!</h2>
+                        <h2 class="text-4xl font-black text-white mb-2 tracking-tight">Round ${state.roundCount} Over!</h2>
                         <p class="text-indigo-100 font-bold text-lg">Here's how everyone did this round:</p>
                     </div>
                     <div class="p-0 overflow-y-auto flex-1 bg-slate-50">
@@ -842,15 +685,15 @@
                                     <th class="p-4 pl-6">Player</th>
                                     <th class="p-4 text-center">Outcome</th>
                                     <th class="p-4 text-right">Won</th>
-                                    <th class="p-4 pr-6 text-right">Total</th>
+                                    <th class="p-4 pr-6 text-right">Total Score</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y-2 divide-slate-100">
-                                ${[...sharedState.players].sort((a, b) => b.score - a.score).map((p, i) => `
+                                ${state.players.sort((a, b) => b.score - a.score).map((p, i) => `
                                     <tr class="bg-white hover:bg-slate-50 transition ${i === 0 ? 'bg-yellow-50/50' : ''}">
                                         <td class="p-4 pl-6 font-black text-slate-800 flex items-center gap-3 text-lg">
                                             <span class="text-2xl">${p.avatar}</span>
-                                            ${p.name} ${p.id === localState.myPlayerId ? '<span class="text-xs text-purple-500 ml-1">(You)</span>' : ''}
+                                            ${p.name}
                                             ${i === 0 && p.score > 0 ? '<span class="text-sm">👑</span>' : ''}
                                         </td>
                                         <td class="p-4 text-center">
@@ -858,34 +701,30 @@
                                                 ${p.status === 'banked' ? '✅ STAYED' : p.status === 'busted' ? '💥 BUSTED' : '🎯 ACTIVE'}
                                             </span>
                                         </td>
-                                        <td class="p-4 text-right font-black text-lg ${p.roundScore > 0 ? 'text-green-500' : 'text-slate-400'}">+${p.roundScore}</td>
-                                        <td class="p-4 pr-6 text-right font-black text-purple-700 text-2xl">${p.score}</td>
+                                        <td class="p-4 text-right font-black text-lg ${p.roundScore > 0 ? 'text-green-500' : 'text-slate-400'}">
+                                            +${p.roundScore}
+                                        </td>
+                                        <td class="p-4 pr-6 text-right font-black text-purple-700 text-2xl">
+                                            ${p.score}
+                                        </td>
                                     </tr>
                                 `).join('')}
                             </tbody>
                         </table>
                     </div>
                     <div class="p-6 bg-white border-t-2 border-slate-100 shrink-0">
-                        ${isHost ? `
-                            <button id="btn-next-round" class="btn-game w-full py-4 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#3730a3] transition flex items-center justify-center gap-2">
-                                Start Round ${sharedState.roundCount + 1} 🚀
-                            </button>
-                        ` : `
-                             <div class="w-full py-4 bg-slate-100 text-slate-500 rounded-2xl font-black text-lg text-center flex items-center justify-center gap-2">
-                                Waiting for Host...
-                            </div>
-                        `}
+                        <button id="btn-next-round" class="btn-game w-full py-4 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#3730a3] transition flex items-center justify-center gap-2">
+                            Start Round ${state.roundCount + 1} 🚀
+                        </button>
                     </div>
                 </div>
             `;
         }
 
         function renderGameOver() {
-            const winner = [...sharedState.players].sort((a, b) => b.score - a.score)[0];
-            const isHost = sharedState.hostId === localState.myPlayerId;
-
+            const winner = state.players.sort((a, b) => b.score - a.score)[0];
             return `
-                <div class="m-auto w-full max-w-xl bg-white rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col items-center text-center p-12 border-4 border-yellow-400 relative pop-in max-h-screen overflow-y-auto">
+                <div class="m-auto w-full max-w-xl bg-white rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col items-center text-center p-12 border-4 border-yellow-400 relative pop-in">
                     <div class="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-yellow-100 via-white to-white pointer-events-none"></div>
                     <div class="relative z-10 w-full">
                         <div class="text-8xl mb-6 animate-bounce">🏆</div>
@@ -900,25 +739,9 @@
                             <div class="text-orange-600 font-black text-3xl bg-white inline-block px-6 py-2 rounded-2xl shadow-inner border border-orange-100">${winner.score} Pts</div>
                         </div>
 
-                        ${isHost ? `
-                            <button id="btn-new-game" class="btn-game px-10 py-5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#000] transition flex items-center justify-center gap-3 mx-auto w-full">
-                                <i data-lucide="refresh-cw" class="w-6 h-6"></i> Play Again (Same Lobby)
-                            </button>
-                        ` : ''}
-                        
-                        <div class="mt-6 w-full max-w-md mx-auto">
-                            ${!sharedState.aiRecap ? `
-                                <button id="btn-ai-recap" class="btn-game w-full py-4 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white rounded-2xl font-black text-lg shadow-[0_4px_0_#9d174d] transition flex items-center justify-center gap-2">
-                                    ✨ Generate Epic AI Recap
-                                </button>
-                            ` : ''}
-                            
-                            ${sharedState.aiRecap ? `
-                                <div class="mt-4 p-5 bg-white/50 backdrop-blur-sm rounded-2xl text-slate-800 text-sm font-bold border-2 border-purple-200 shadow-inner">
-                                    ${sharedState.aiRecap}
-                                </div>
-                            ` : ''}
-                        </div>
+                        <button id="btn-new-game" class="btn-game px-10 py-5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-xl shadow-[0_6px_0_#000] transition flex items-center justify-center gap-3 mx-auto w-full">
+                            <i data-lucide="refresh-cw" class="w-6 h-6"></i> Play Again!
+                        </button>
                     </div>
                 </div>
             `;
@@ -928,159 +751,107 @@
             const app = document.getElementById('app');
             let content = '';
 
-            if (localState.view === 'home') content = renderHome();
-            else if (localState.view === 'lobby') content = renderLobby();
-            else if (localState.view === 'game') content = renderGame();
-            else if (localState.view === 'roundSummary') content = renderRoundSummary();
-            else if (localState.view === 'gameOver') content = renderGameOver();
+            if (state.view === 'lobby') content = renderLobby();
+            else if (state.view === 'game') content = renderGame();
+            else if (state.view === 'roundSummary') content = renderRoundSummary();
+            else if (state.view === 'gameOver') content = renderGameOver();
 
             app.innerHTML = content;
-            if (window.lucide) window.lucide.createIcons();
+            lucide.createIcons();
         }
 
         // --- EVENT DELEGATION ---
         document.body.addEventListener('input', (e) => {
-            if (e.target.id === 'input-name') localState.myName = e.target.value.trim();
+            if (e.target.classList.contains('player-name-input')) {
+                const index = parseInt(e.target.dataset.index);
+                state.draftPlayers[index] = e.target.value;
+            }
         });
 
         document.body.addEventListener('click', async (e) => {
 
-            // Bypass processing block for modal selections
+            // 1. Resolve Modal Target Clicks IMMEDIATELY (Bypasses isProcessing block to prevent getting stuck)
             if (e.target.closest('.target-btn')) {
                 const btn = e.target.closest('.target-btn');
-                if (localState.targetModal && localState.targetModal.onSelect) {
-                    const cb = localState.targetModal.onSelect;
-                    localState.targetModal.onSelect = null;
+                if (state.targetModal && state.targetModal.onSelect) {
+                    const cb = state.targetModal.onSelect;
+                    state.targetModal.onSelect = null; // Prevent double-triggering
                     cb(btn.dataset.id);
                 }
                 return;
             }
 
-            if (localState.isProcessing) return;
+            // 2. Block rapid clicks on main game action buttons while game engine is animating/thinking
+            if (state.isProcessing) return;
 
-            // --- HOME ACTIONS ---
-            if (e.target.closest('#btn-create-room')) {
-                if (!localState.myName) return alert("Please enter your name first!");
-                localState.roomCode = generateRoomCode();
-                sharedState = {
-                    status: 'lobby',
-                    hostId: localState.myPlayerId,
-                    players: [{
-                        id: localState.myPlayerId, name: localState.myName, avatar: EMOJIS[0],
-                        score: 0, roundScore: 0, cards: [], status: 'active', secondChance: false
-                    }],
-                    deck: [], discard: [], currentPlayerIndex: 0,
-                    roundActive: false, roundCount: 1, roundOverTriggered: false,
-                    flip7Winner: null, hostMessage: "Waiting for players..."
-                };
-                await pushState();
-                listenToRoom(localState.roomCode);
-            }
-
-            if (e.target.closest('#btn-join-room')) {
-                if (!localState.myName) return alert("Please enter your name first!");
-                const codeInput = document.getElementById('input-room').value.toUpperCase().trim();
-                if (!codeInput) return;
-
-                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'flip7_sessions', codeInput);
-                const snap = await getDoc(roomRef);
-
-                if (snap.exists()) {
-                    let roomData = snap.data();
-                    if (roomData.status !== 'lobby') {
-                        document.getElementById('home-error').innerText = "Game already in progress!";
-                        document.getElementById('home-error').classList.remove('hidden');
-                        return;
-                    }
-                    if (roomData.players.length >= 8) {
-                        document.getElementById('home-error').innerText = "Room is full (8/8)!";
-                        document.getElementById('home-error').classList.remove('hidden');
-                        return;
-                    }
-
-                    // Add myself if not already in
-                    if (!roomData.players.find(p => p.id === localState.myPlayerId)) {
-                        roomData.players.push({
-                            id: localState.myPlayerId, name: localState.myName,
-                            avatar: EMOJIS[roomData.players.length % EMOJIS.length],
-                            score: 0, roundScore: 0, cards: [], status: 'active', secondChance: false
-                        });
-                        await setDoc(roomRef, roomData);
-                    }
-                    localState.roomCode = codeInput;
-                    listenToRoom(codeInput);
-                } else {
-                    document.getElementById('home-error').innerText = "Room not found!";
-                    document.getElementById('home-error').classList.remove('hidden');
+            // Lobby Buttons
+            if (e.target.closest('#btn-add-player')) {
+                if (state.draftPlayers.length < 8) {
+                    state.draftPlayers.push(`Player ${state.draftPlayers.length + 1}`);
+                    render();
                 }
             }
 
-            // --- LOBBY/HOST ACTIONS ---
+            if (e.target.closest('.btn-remove-player')) {
+                const btn = e.target.closest('.btn-remove-player');
+                const index = parseInt(btn.dataset.index);
+                state.draftPlayers.splice(index, 1);
+                render();
+            }
+
             if (e.target.closest('#btn-start-game')) {
-                if (sharedState.players.length < 2) return;
-                localState.isProcessing = true;
-                await startGame();
-                localState.isProcessing = false;
+                const validPlayers = state.draftPlayers.filter(n => n.trim() !== '');
+                if (validPlayers.length >= 2) {
+                    state.players = validPlayers.map((n, i) => ({
+                        id: Math.random().toString(36).substr(2, 9),
+                        name: n.trim(),
+                        avatar: EMOJIS[i % EMOJIS.length],
+                        score: 0,
+                        roundScore: 0,
+                        cards: [],
+                        status: 'active',
+                        secondChance: false
+                    }));
+                    state.view = 'game';
+                    state.isProcessing = true;
+                    await startGame();
+                    state.isProcessing = false;
+                } else {
+                    document.getElementById('lobby-error').classList.remove('hidden');
+                }
             }
 
-            // --- GAME ACTIONS (Only active player) ---
+            // Game Buttons
             if (e.target.closest('#btn-hit')) {
-                localState.isProcessing = true;
+                state.isProcessing = true;
                 await handleHit();
-                localState.isProcessing = false;
+                state.isProcessing = false;
             }
+
             if (e.target.closest('#btn-stay')) {
-                localState.isProcessing = true;
+                state.isProcessing = true;
                 await handleStay();
-                localState.isProcessing = false;
+                state.isProcessing = false;
             }
+
+            // Round/End Buttons
             if (e.target.closest('#btn-next-round')) {
-                localState.isProcessing = true;
-                sharedState.roundCount++;
-                sharedState.status = 'game';
-                await startRound(); // Syncs state immediately inside
-                localState.isProcessing = false;
+                state.roundCount++;
+                state.view = 'game';
+                state.isProcessing = true;
+                await startRound();
+                state.isProcessing = false;
             }
+
             if (e.target.closest('#btn-new-game')) {
-                sharedState.status = 'lobby';
-                sharedState.players.forEach(p => {
-                    p.score = 0; p.roundScore = 0; p.cards = []; p.status = 'active'; p.secondChance = false;
-                });
-                await pushState();
-            }
-
-            // --- AI ACTIONS ---
-            if (e.target.closest('#btn-ai-dealer')) {
-                const btn = e.target.closest('#btn-ai-dealer');
-                btn.innerHTML = "✨ Thinking...";
-                btn.disabled = true;
-
-                const activePlayer = sharedState.players[sharedState.currentPlayerIndex];
-                const playerContext = sharedState.players.map(p => `${p.name} is ${p.status} with ${p.score} points`).join(". ");
-                const prompt = `Current player turn: ${activePlayer?.name}. Game context: ${playerContext}. Give a funny, short, snarky comment about the current game situation. Make fun of whoever is losing or busted, or hype up the leader.`;
-
-                const aiResponse = await askGemini(prompt);
-                await setHostMessage(aiResponse); // Automatically pushes to everyone
-            }
-
-            if (e.target.closest('#btn-ai-recap')) {
-                const btn = e.target.closest('#btn-ai-recap');
-                btn.innerHTML = "✨ Writing Epic Recap... 🔮";
-                btn.disabled = true;
-
-                const standings = sharedState.players.sort((a, b) => b.score - a.score).map((p, i) => `${i + 1} place: ${p.name} with ${p.score} points`).join(", ");
-                const prompt = `The game is over! Final standings: ${standings}. Write a short, hilarious, and epic 3-4 sentence recap of the game. Roast the losers mercilessly and heavily praise the winner. Go crazy.`;
-                const systemPrompt = "You are a hilarious, chaotic gaming commentator.";
-
-                const aiResponse = await askGemini(prompt, systemPrompt);
-
-                sharedState.aiRecap = aiResponse;
-                await pushState(); // Sync recap text to all clients
+                state.draftPlayers = ["Alice", "Bob"];
+                state.view = 'lobby';
+                render();
             }
         });
 
         // Init
-        document.addEventListener('DOMContentLoaded', initFirebase);
+        document.addEventListener('DOMContentLoaded', render);
     </script>
 </body>
 
